@@ -1,10 +1,13 @@
 cmake_minimum_required(VERSION 3.28)
 
 # The version is the release: a push to master with one that has no tag yet offers it (.github/workflows/ci.yml).
-project(slook VERSION 0.1.0 LANGUAGES CXX)
+project(
+    slook
+    VERSION 0.1.0
+    LANGUAGES CXX)
 
-# aglio (and glaze behind it) from its master, unless the project brought it already: a firmware has it from uc_log, which
-# it adds before slook. A FETCHCONTENT_SOURCE_DIR_AGLIO (a local checkout) decides which one.
+# aglio (and glaze behind it) from its master, unless the project brought it already: a firmware has it from uc_log,
+# which it adds before slook. A FETCHCONTENT_SOURCE_DIR_AGLIO (a local checkout) decides which one.
 if(NOT TARGET aglio::aglio)
     include(FetchContent)
     FetchContent_Declare(
@@ -15,12 +18,7 @@ if(NOT TARGET aglio::aglio)
 
     include(${cmake_helpers_SOURCE_DIR}/FindOrFetch.cmake)
 
-    find_or_fetch_package(
-        aglio
-        GIT_REPOSITORY
-        https://github.com/dominicpoeschko/aglio.git
-        GIT_TAG
-        master)
+    find_or_fetch_package(aglio GIT_REPOSITORY https://github.com/dominicpoeschko/aglio.git GIT_TAG master)
 endif()
 
 add_library(slook INTERFACE)

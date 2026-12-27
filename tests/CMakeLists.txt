@@ -1,8 +1,9 @@
 # slook's host tests: cmake -S tests -B build/tests -G Ninja && cmake --build build/tests && ctest --test-dir
 # build/tests
 #
-# A project of its own, so a lone checkout builds it: slook from the directory above, which fetches aglio; Kvasir_SDK - its static containers and StaticFunction, the firmware's side of the test, and its warning list -
-# as the sibling checkout, KVASIR_ROOT, else a shallow clone (headers only, nothing of it is built).
+# A project of its own, so a lone checkout builds it: slook from the directory above, which fetches aglio; Kvasir_SDK -
+# its static containers and StaticFunction, the firmware's side of the test, and its warning list - as the sibling
+# checkout, KVASIR_ROOT, else a shallow clone (headers only, nothing of it is built).
 cmake_minimum_required(VERSION 3.28)
 
 project(slook_tests LANGUAGES CXX)
