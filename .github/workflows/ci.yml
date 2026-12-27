@@ -69,7 +69,8 @@ jobs:
             - name: Read version from CMakeLists.txt
               id: version
               run: |
-                version=$(grep -oP 'project\(slook VERSION \K[0-9]+\.[0-9]+\.[0-9]+' CMakeLists.txt)
+                # -z: across lines, a formatter may break project(...) up
+                version=$(grep -ozP 'project\(\s*slook\s+VERSION\s+\K[0-9]+\.[0-9]+\.[0-9]+' CMakeLists.txt | tr -d '\0')
                 if [ -z "$version" ]; then
                   echo "::error::Could not parse version from CMakeLists.txt"; exit 1
                 fi
