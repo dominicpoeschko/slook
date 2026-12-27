@@ -1,0 +1,144 @@
+name: CI
+
+on:
+    workflow_dispatch:
+    push:
+        branches:
+            - master
+    pull_request:
+        branches:
+            - master
+
+jobs:
+    build-and-test:
+        runs-on: ubuntu-latest
+        container:
+            image: archlinux:latest
+        # The two configurations of `just test-all`.
+        strategy:
+            fail-fast: false
+            matrix:
+                compiler:
+                    - {cc: gcc, cxx: g++}
+                    - {cc: clang, cxx: clang++}
+
+        steps:
+            - name: Set up C++ environment
+              run: |
+                pacman -Syu --noconfirm --disable-download-timeout
+                pacman -S --noconfirm --disable-download-timeout git cmake ninja base-devel python ${{ matrix.compiler.cc == 'clang' && 'clang' || '' }}
+
+            # aglio, cmake_helpers and the Kvasir SDK's headers are fetched by the test tree itself
+            - name: Checkout repository
+              uses: actions/checkout@v7
+
+            - name: Configure CMake
+              run: cmake -S tests -B build -G Ninja -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE=-O3 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+              env:
+                  CC: ${{ matrix.compiler.cc }}
+                  CXX: ${{ matrix.compiler.cxx }}
+
+            - name: Build tests
+              run: cmake --build build -j"$(nproc)"
+
+            - name: Run tests
+              run: cd build && ctest --output-on-failure -j"$(nproc)"
+
+            # clang-tidy (Kvasir_SDK master's tools/tidy.py and .clang-tidy, .github/actions/tidy) over this tree:
+            # this repository's findings fail, the libraries' are counted as foreign
+            - name: clang-tidy
+              if: matrix.compiler.cc == 'clang'
+              uses: kvasir-io/Kvasir_SDK/.github/actions/tidy@master
+              timeout-minutes: 30
+              with:
+                  trees: build
+                  mode: ${{ github.event_name == 'pull_request' && 'changed' || 'full' }}
+
+    # Does this master commit carry a version that has no tag yet? Only then does the run offer a release, so a push
+    # that did not bump project(slook VERSION ...) finishes green with release skipped instead of waiting for review.
+    release-check:
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        runs-on: ubuntu-latest
+        outputs:
+            tag: ${{ steps.version.outputs.tag }}
+            new: ${{ steps.version.outputs.new }}
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v7
+
+            - name: Read version from CMakeLists.txt
+              id: version
+              run: |
+                version=$(grep -oP 'project\(slook VERSION \K[0-9]+\.[0-9]+\.[0-9]+' CMakeLists.txt)
+                if [ -z "$version" ]; then
+                  echo "::error::Could not parse version from CMakeLists.txt"; exit 1
+                fi
+                tag="v$version"
+                echo "tag=$tag" >> "$GITHUB_OUTPUT"
+                if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+                  echo "new=false" >> "$GITHUB_OUTPUT"
+                  echo "$tag is already released: no release offered"
+                else
+                  echo "new=true" >> "$GITHUB_OUTPUT"
+                  echo "$tag is not released yet: release waits for approval once the tests pass"
+                fi
+
+    # Releases the commit this run tested, without a second run: the environment 'release' has a required reviewer
+    # (repository Settings -> Environments), so the job waits in this run until it is approved under "Review
+    # deployments"; rejecting it, or leaving it, releases nothing.
+    release:
+        if: needs.release-check.outputs.new == 'true'
+        needs: [release-check, build-and-test]
+        runs-on: ubuntu-latest
+        environment: release
+        permissions:
+            contents: write
+        env:
+            TAG: ${{ needs.release-check.outputs.tag }}
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v7
+              with:
+                ref: ${{ github.sha }}
+                fetch-depth: 0
+
+            # Another run of the same version may have been approved while this one waited.
+            - name: Fail if tag already exists
+              run: |
+                tag="$TAG"
+                if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+                  echo "::error::Tag $tag already exists"; exit 1
+                fi
+
+            - name: Create and push tag
+              run: |
+                tag="$TAG"
+                git tag "$tag"
+                git push origin "$tag"
+
+            - name: Generate release notes from commits
+              run: |
+                tag="$TAG"
+                prev_tag=$(git describe --tags --abbrev=0 "${tag}^" 2>/dev/null || true)
+                if [ -n "$prev_tag" ]; then
+                  range="${prev_tag}..${tag}"
+                else
+                  range="${tag}"
+                fi
+                {
+                  echo "## Changes"
+                  echo
+                  git log --no-merges --pretty=format:'- %s (%h)' "$range"
+                  echo
+                  if [ -n "$prev_tag" ]; then
+                    echo
+                    echo "**Full Changelog**: https://github.com/${{ github.repository }}/compare/${prev_tag}...${tag}"
+                  fi
+                } > release-notes.md
+
+            - name: Create GitHub release
+              env:
+                GH_TOKEN: ${{ github.token }}
+              run: |
+                tag="$TAG"
+                gh release create "$tag" --title "$tag" --notes-file release-notes.md

@@ -1,2 +1,3 @@
 build
 .cache
+.kvasir_sdk
